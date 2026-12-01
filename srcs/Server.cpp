@@ -156,9 +156,8 @@ void Server::acceptClient()
 	int clientFd = accept(listeningFd, NULL, NULL);
 	if (clientFd == -1)
 	{
-		if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)
-			return ;
-		throw std::runtime_error(std::string("accept: ") + std::strerror(errno));
+		std::cerr << "accept failed" << std::endl;
+		return ;
 	}
 
 	if (fcntl(clientFd, F_SETFL, O_NONBLOCK) == -1)
@@ -224,11 +223,11 @@ void Server::handleClient(int fd)
 		// std::string& input= const_cast<std::string &>(it->second.getInputBuffer());
 
 		std::string message;
-		// std::string::size_type end;
-		// while ((end = input.find("\r\n")) != std::string::npos)
 		while (it->second.extractMessage(message))
 		{
 			handleMessage(fd, message);
+			if (clients.find(fd) == clients.end())
+				return ;
 		}
 	}
 	else if (bytesReceived == 0)
@@ -237,9 +236,7 @@ void Server::handleClient(int fd)
 	}
 	else
 	{
-		std::cerr << "recv error on FD " << fd << ": " << std::strerror(errno) << std::endl;
-
-		disconnectClient(fd);
+		std::cerr << "recv failed on FD " << fd << std::endl;
 	}
 }
 
@@ -559,9 +556,11 @@ void Server::handleTopic(int fd, const std::vector<std::string>& params)
 void Server::handleMode(int fd, const std::vector<std::string>& params)
 {
 	std::map<int, Client>::iterator actor = clients.find(fd);
-	if (actor == clients.end() || params.empty()) return;
+	if (actor == clients.end() || params.empty())
+		return ;
 	Channel* channel;
-	if (!getChannel(params[0], channel)) return;
+	if (!getChannel(params[0], channel))
+		return ;
 	if (params.size() == 1)
 	{
 		std::string modes = "+";
@@ -580,32 +579,151 @@ void Server::handleMode(int fd, const std::vector<std::string>& params)
 	}
 	bool adding = true;
 	std::size_t argument = 2;
+	std::string modeChanges;
+	std::string modeArguments;
+	char lastSign = '\0';
 	for (std::size_t i = 0; i < params[1].size(); ++i)
 	{
-		if (params[1][i] == '+') { adding = true; continue; }
-		if (params[1][i] == '-') { adding = false; continue; }
-		if (params[1][i] == 'i') channel->setInviteOnly(adding);
-		else if (params[1][i] == 't') channel->setTopicOperatorsOnly(adding);
-		else if (params[1][i] == 'k' && argument < params.size())
+		if (params[1][i] == '+')
 		{
-			if (adding) channel->setKey(params[argument]); else channel->removeKey();
-			if (adding) ++argument;
+			adding = true;
+			continue ;
 		}
-		else if (params[1][i] == 'l')
+		if (params[1][i] == '-')
 		{
-			if (adding && argument < params.size()) channel->setUserLimit(std::atoi(params[argument++] .c_str()));
-			else if (!adding) channel->setUserLimit(0);
+			adding = false;
+			continue ;
 		}
-		else if (params[1][i] == 'o' && argument < params.size())
+
+		bool changed = false;
+		std::string modeArgument;
+		char mode = params[1][i];
+		if (mode == 'i')
 		{
+			if (channel->isInviteOnly() != adding)
+			{
+				channel->setInviteOnly(adding);
+				changed = true;
+			}
+		}
+		else if (mode == 't')
+		{
+			if (channel->isTopicOperatorsOnly() != adding)
+			{
+				channel->setTopicOperatorsOnly(adding);
+				changed = true;
+			}
+		}
+		else if (mode == 'k')
+		{
+			if (adding)
+			{
+				if (argument >= params.size())
+					continue ;
+				modeArgument = params[argument++];
+				if (channel->getKey() != modeArgument)
+				{
+					channel->setKey(modeArgument);
+					changed = true;
+				}
+			}
+			else if (!adding && !channel->getKey().empty())
+			{
+				channel->removeKey();
+				changed = true;
+			}
+		}
+		else if (mode == 'l')
+		{
+			if (adding)
+			{
+				if (argument >= params.size())
+					continue ;
+				modeArgument = params[argument++];
+				char *end = NULL;
+				errno = 0;
+				long limit = std::strtol(modeArgument.c_str(), &end, 10);
+				if (modeArgument.empty() || *end != '\0' || errno == ERANGE
+					|| limit < 1
+					|| limit > 2147483647L)
+					continue ;
+				if (channel->getUserLimit() != static_cast<int>(limit))
+				{
+					channel->setUserLimit(static_cast<int>(limit));
+					changed = true;
+				}
+			}
+			else if (channel->getUserLimit() != 0)
+			{
+				channel->setUserLimit(0);
+				changed = true;
+			}
+		}
+		else if (mode == 'o')
+		{
+			if (argument >= params.size())
+				continue ;
+			modeArgument = params[argument++];
 			int targetFd = -1;
-			for (std::map<int, Client>::iterator it = clients.begin(); it != clients.end(); ++it)
-				if (equalsIgnoreCase(it->second.getNickname(), params[argument])) targetFd = it->first;
-			if (targetFd != -1) { if (adding) channel->addOperator(targetFd); else channel->removeOperator(targetFd); }
-			++argument;
+			for (std::map<int, Client>::iterator it = clients.begin();
+				it != clients.end(); ++it)
+			{
+				if (equalsIgnoreCase(it->second.getNickname(), modeArgument))
+				{
+					targetFd = it->first;
+					break ;
+				}
+			}
+			if (targetFd == -1)
+			{
+				queueMessage(fd, ":ircserv 401 " + modeArgument
+					+ " :No such nick\r\n");
+				continue ;
+			}
+			if (!channel->hasMember(targetFd))
+			{
+				queueMessage(fd, ":ircserv 441 " + modeArgument + " "
+					+ params[0] + " :They aren't on that channel\r\n");
+				continue ;
+			}
+			if (channel->isOperator(targetFd) == adding)
+				continue ;
+			if (adding)
+				channel->addOperator(targetFd);
+			else
+				channel->removeOperator(targetFd);
+			changed = true;
+		}
+
+		if (changed)
+		{
+			char sign = adding ? '+' : '-';
+			if (lastSign != sign)
+			{
+				modeChanges += sign;
+				lastSign = sign;
+			}
+			modeChanges += mode;
+			if ((mode == 'k' && adding) || mode == 'l' || mode == 'o')
+			{
+				if (!modeArguments.empty())
+					modeArguments += " ";
+				modeArguments += modeArgument;
+			}
 		}
 	}
+
+	if (!modeChanges.empty())
+	{
+		std::string message = ":" + actor->second.getNickname() + "!"
+			+ actor->second.getUsername() + "@localhost MODE " + params[0]
+			+ " " + modeChanges;
+		if (!modeArguments.empty())
+			message += " " + modeArguments;
+		message += "\r\n";
+		sendToChannel(*channel, -1, message);
 	}
+}
 
 void Server::handlePart(int fd, const std::vector<std::string>& params)
 {
@@ -740,10 +858,7 @@ void Server::sendMessage(int fd)
 	}
 	else
 	{
-		std::cerr << "send error on FD " << fd << ": "
-				<< std::strerror(errno) << std::endl;
-		disconnectClient(fd);
-		return ;
+		std::cerr << "send deferred on FD " << fd << std::endl;
 	}
 
 	if (!it->second.hasPendingOutput())
