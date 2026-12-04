@@ -225,7 +225,7 @@ void Server::handleClient(int fd)
 		std::string message;
 		while (it->second.extractMessage(message))
 		{
-			handleMessage(fd, message);
+			CommandHandler::handleMessage(*this, fd, message);
 			if (clients.find(fd) == clients.end())
 				return ;
 		}
@@ -414,8 +414,6 @@ void Server::handleNick(int fd, const std::vector<std::string>& params)
 
 	std::cout << "FD " << fd << " changed nickname to " << nickname << std::endl;
 }
-
-
 
 void Server::handleUser(int fd, const std::vector<std::string>& params)
 {
@@ -746,78 +744,17 @@ void Server::handleQuit(int fd, const std::vector<std::string>& params)
 
 
 
-void Server::handleMessage(int fd, const std::string& message)
+void Server::handlePing(int fd, const std::vector<std::string>& params)
 {
-	std::string command;
-	std::vector<std::string> params;
-	std::string::size_type pos = 0;
-
-	while  (pos < message.size() && message[pos] == ' ')
-		++pos;
-
-	std::string::size_type start = pos;
-
-	while (pos < message.size() && message[pos] != ' ')
-		++pos;
-
-	command = message.substr(start, pos - start);
-
-	for (std::string::size_type i = 0; i < command.size(); ++i)
-		command[i] = static_cast<char>(std::toupper(static_cast<unsigned char>(command[i])));
-
-	while (pos < message.size())
+	if (params.empty())
 	{
-		while (pos < message.size() && message[pos] == ' ')
-			++pos;
-		if (pos >= message.size())
-			break ;
-
-		if (message[pos] == ':')
-		{
-			params.push_back(message.substr(pos + 1));
-			break ;
-		}
-
-		start = pos;
-		while (pos < message.size() && message[pos] != ' ')
-			++pos;
-
-		params.push_back(message.substr(start, pos - start));
+		queueMessage(fd, ":ircserv 409 * :No origin specified\r\n");
+		return;
 	}
 
-
-	if (command == "PASS")
-		handlePass(fd, params);
-	else if (command == "NICK")
-		handleNick(fd, params);
-	else if (command == "USER")
-		handleUser(fd, params);
-	else if (command == "JOIN")
-		handleJoin(fd, params);
-	else if (command == "PRIVMSG")
-		handlePrivmsg(fd, params);
-	else if (command == "KICK")
-		handleKick(fd, params);
-	else if (command == "INVITE")
-		handleInvite(fd, params);
-	else if (command == "TOPIC")
-		handleTopic(fd, params);
-	else if (command == "MODE")
-		handleMode(fd, params);
-	else if (command == "PART")
-		handlePart(fd, params);
-	else if (command == "QUIT")
-		handleQuit(fd, params);
-	else
-		std::cout << "Unknown or not implemented command: " << command << std::endl;
-
-
-	for (std::size_t i = 0; i < params.size(); ++i)
-	{
-		std::cout << "Parameter " << i + 1 << ": " << params[i] << std::endl;
-	}
+	std::string response = "PONG :" + params[0] + "\r\n";
+	queueMessage(fd, response);
 }
-
 
 
 void Server::queueMessage(int fd, const std::string& message)

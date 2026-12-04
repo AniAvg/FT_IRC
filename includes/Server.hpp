@@ -19,6 +19,7 @@
 
 #include "Channel.hpp"
 #include "Client.hpp"
+#include "CommandHandler.hpp"
 
 class Server
 {
@@ -47,7 +48,6 @@ public:
 	void handleClient(int fd);
 	void disconnectClient(int fd);
 
-	void handleMessage(int fd, const std::string& message);
 	void handlePass(int fd, const std::vector<std::string>& params);
 	void handleNick(int fd, const std::vector<std::string>& params);
 	void handleUser(int fd, const std::vector<std::string>& params);
@@ -58,6 +58,8 @@ public:
 	void handleMode(int fd, const std::vector<std::string>& params);
 	void handlePart(int fd, const std::vector<std::string>& params);
 	void handleQuit(int fd, const std::vector<std::string>& params);
+
+	void handlePing(int fd, const std::vector<std::string>& params);
 
 	void queueMessage(int fd, const std::string& message);
 	void sendMessage(int fd);
