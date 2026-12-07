@@ -2,6 +2,11 @@
 
 #include <string>
 #include <vector>
+#include <sstream>
+#include <set>
+#include <cstdlib>
+#include <cerrno>
+#include <climits>
 
 class Server;
 

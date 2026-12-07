@@ -355,14 +355,31 @@ void CommandHandler::handlePrivmsg(Server& server, int fd, const std::vector<std
 void CommandHandler::handleKick(Server& server, int fd, const std::vector<std::string>& params)
 {
 	std::map<int, Client>::iterator actor = server.clients.find(fd);
-	if (actor == server.clients.end() || params.size() < 2)
+	if (actor == server.clients.end())
+		return ;
+
+	const std::string nick = actor->second.getNickname();
+	if (params.size() < 2)
 	{
-		server.queueMessage(fd, ":ircserv 461 * KICK :Not enough parameters\r\n");
+		server.queueMessage(fd, ":ircserv 461 " + nick + " KICK :Not enough parameters\r\n");
 		return ;
 	}
+
 	Channel* channel;
 	if (!server.getChannel(params[0], channel))
+	{
+		server.queueMessage(fd, ":ircserv 403 " + nick + " " + params[0]
+			+ " :No such channel\r\n");
 		return ;
+	}
+
+	if (!channel->hasMember(fd))
+	{
+		server.queueMessage(fd, ":ircserv 442 " + nick + " " + params[0]
+			+ " :You're not on that channel\r\n");
+		return ;
+	}
+
 	if (!channel->isOperator(fd))
 	{
 		server.queueMessage(fd, ":ircserv 482 " + params[0] + " :You're not channel operator\r\n");
@@ -371,112 +388,253 @@ void CommandHandler::handleKick(Server& server, int fd, const std::vector<std::s
 
 	int targetFd = -1;
 	for (std::map<int, Client>::iterator it = server.clients.begin(); it != server.clients.end(); ++it)
+	{
 		if (equalsIgnoreCase(it->second.getNickname(), params[1]))
+		{
 			targetFd = it->first;
-	if (targetFd == -1 || !channel->hasMember(targetFd))
-		return ;
-	std::string reason = params.size() > 2 ? params[2] : params[1];
-	std::string message = ":" + actor->second.getNickname() + "!" + actor->second.getUsername()
-		+ "@localhost KICK " + params[0] + " " + params[1] + " :" + reason + "\r\n";
-	const std::set<int> members = channel->getMembers();
+			break ;
+		}
+	}
 
-	for (std::set<int>::const_iterator it = members.begin(); it != members.end(); ++it)
-		server.queueMessage(*it, message);
+	if (targetFd == -1)
+	{
+		server.queueMessage(fd, ":ircserv 401 " + nick + " "
+			+ params[1] + " :No such nick\r\n");
+		return ;
+	}
+
+	if (!channel->hasMember(targetFd))
+	{
+		server.queueMessage(fd, ":ircserv 441 " + nick + " "
+			+ params[1] + " " + params[0] + " :They aren't on that channel\r\n");
+		return ;
+	}
+
+	std::string reason = params.size() > 2 ? params[2] : params[1];
+
+	std::string message = ":" + nick + "!" + actor->second.getUsername()
+		+ "@localhost KICK " + params[0] + " " + params[1] + " :" + reason + "\r\n";
+
+	server.sendToChannel(*channel, -1, message);
 	channel->removeMember(targetFd);
 }
 
 void CommandHandler::handleInvite(Server& server, int fd, const std::vector<std::string>& params)
 {
 	std::map<int, Client>::iterator actor = server.clients.find(fd);
-	if (actor == server.clients.end() || params.size() < 2)
+	if (actor == server.clients.end())
 		return ;
-	Channel* channel;
-	if (!server.getChannel(params[1], channel) || !channel->isOperator(fd))
+
+	const std::string nick = actor->second.getNickname();
+
+	if (params.size() < 2)
+	{
+		server.queueMessage(fd, ":ircserv 461 " + nick + " INVITE :Not enough parameters\r\n");
 		return ;
-	for (std::map<int, Client>::iterator it = server.clients.begin(); it != server.clients.end(); ++it)
+	}
+
+	int targetFd = -1;
+	for (std::map<int, Client>::iterator it = server.clients.begin();
+			it != server.clients.end(); ++it)
 	{
 		if (equalsIgnoreCase(it->second.getNickname(), params[0]))
 		{
-			channel->addInvite(it->first);
-			server.queueMessage(it->first, ":" + actor->second.getNickname() + " INVITE "
-				+ params[0] + " " + params[1] + "\r\n");
-			return ;
+			targetFd = it->first;
+			break ;
 		}
 	}
+
+	if (targetFd == -1)
+	{
+		server.queueMessage(fd, ":ircserv 401 " + nick + " " + params[0] + " :No such nick\r\n");
+		return ;
+	}
+
+	Channel* channel;
+	if (!server.getChannel(params[1], channel))
+	{
+		server.queueMessage(fd, ":ircserv 403 " + nick + " " + params[1]
+			+ " :No such channel\r\n");
+		return ;
+	}
+
+	if (!channel->hasMember(fd))
+	{
+		server.queueMessage(fd, ":ircserv 442 " + nick + " "
+			+ params[1] + " :You're not on that channel\r\n");
+		return ;
+	}
+
+	if (channel->hasMember(targetFd))
+	{
+		server.queueMessage(fd, ":ircserv 443 " + nick + " "
+			+ params[0] + " " + params[1] + " :is already on channel\r\n");
+		return ;
+	}
+
+	if (channel->isInviteOnly() && !channel->isOperator(fd))
+	{
+		server.queueMessage(fd, ":ircserv 482 " + nick + " "
+			+ params[1] + " :You're not channel operator\r\n");
+		return ;
+	}
+
+	channel->addInvite(targetFd);
+
+	server.queueMessage(fd, ":ircserv 341 " + nick + " " + params[0]
+		+ " " + params[1] + "\r\n");
+
+	server.queueMessage(targetFd, ":" + nick + "!" + actor->second.getUsername()
+		+ "@localhost INVITE " + params[0] + " " + params[1] + "\r\n");
 }
+
+
 
 void CommandHandler::handleTopic(Server& server, int fd, const std::vector<std::string>& params)
 {
 	std::map<int, Client>::iterator actor = server.clients.find(fd);
-	if (actor == server.clients.end() || params.empty())
+	if (actor == server.clients.end())
 		return ;
+
+	const std::string nick = actor->second.getNickname();
+
+	if (params.empty())
+	{
+		server.queueMessage(fd, ":ircserv 461 " + nick + " TOPIC :Not enough parameters\r\n");
+		return ;
+	}
+
 	Channel* channel;
-	if (!server.getChannel(params[0], channel) || !channel->hasMember(fd))
+	if (!server.getChannel(params[0], channel))
+	{
+		server.queueMessage(fd, ":ircserv 403 " + nick + " " + params[0]
+			+ " :No such channel\r\n");
 		return ;
+	}
+
+	if (!channel->hasMember(fd))
+	{
+		server.queueMessage(fd, ":ircserv 442 " + nick + " " + params[0]
+			+ " :You're not on that channel\r\n");
+		return ;
+	}
 
 	if (params.size() == 1)
 	{
-		server.queueMessage(fd, ":ircserv 332 " + actor->second.getNickname() + " "
-			+ params[0] + " :" + channel->getTopic() + "\r\n");
+		if (channel->getTopic().empty())
+			server.queueMessage(fd, ":ircserv 331 " + nick + " " + params[0] + " :No topic is set\r\n");
+		else
+			server.queueMessage(fd, ":ircserv 332 " + nick + " " + params[0] + " :" + channel->getTopic() + "\r\n");
 		return ;
 	}
+
 	if (channel->isTopicOperatorsOnly() && !channel->isOperator(fd))
+	{
+		server.queueMessage(fd, ":ircserv 482 " + nick + " "
+			+ params[0] + " :You're not channel operator\r\n");
 		return ;
+	}
+
 	channel->setTopic(params[1]);
-	server.sendToChannel(*channel, -1, ":" + actor->second.getNickname() + " TOPIC "
-		+ params[0] + " :" + params[1] + "\r\n");
+
+	std::string message = ":" + nick + "!" + actor->second.getUsername()
+		+ "@localhost TOPIC " + params[0] + " :" + params[1] + "\r\n";
+
+	server.sendToChannel(*channel, -1, message);
 }
 
-void CommandHandler::handleMode(Server& server, int fd, const std::vector<std::string>& params)
+
+
+
+void CommandHandler::handleMode(Server& server, int fd,
+	const std::vector<std::string>& params)
 {
 	std::map<int, Client>::iterator actor = server.clients.find(fd);
-	if (actor == server.clients.end() || params.empty())
+	if (actor == server.clients.end())
 		return ;
+
+	const std::string nick = actor->second.getNickname();
+	if (params.empty())
+	{
+		server.queueMessage(fd, ":ircserv 461 " + nick + " MODE :Not enough parameters\r\n");
+		return ;
+	}
+
 	Channel* channel;
 	if (!server.getChannel(params[0], channel))
+	{
+		server.queueMessage(fd, ":ircserv 403 " + nick + " "
+			+ params[0] + " :No such channel\r\n");
 		return ;
+	}
+
 	if (params.size() == 1)
 	{
 		std::string modes = "+";
+		std::string arguments;
+
 		if (channel->isInviteOnly())
 			modes += "i";
 		if (channel->isTopicOperatorsOnly())
 			modes += "t";
 		if (!channel->getKey().empty())
+		{
 			modes += "k";
+			arguments += " " + channel->getKey();
+		}
 		if (channel->getUserLimit() > 0)
+		{
 			modes += "l";
 
-		server.queueMessage(fd, ":ircserv 324 " + actor->second.getNickname() + " "
-			+ params[0] + " " + modes + "\r\n");
+			std::ostringstream limit;
+			limit << channel->getUserLimit();
+			arguments += " " + limit.str();
+		}
+
+		server.queueMessage(fd, ":ircserv 324 " + nick + " "
+			+ params[0] + " " + modes + arguments + "\r\n");
 		return ;
 	}
+
 	if (!channel->isOperator(fd))
 	{
-		server.queueMessage(fd, ":ircserv 482 " + params[0] + " :You're not channel operator\r\n");
+		server.queueMessage(fd, ":ircserv 482 " + nick + " "
+			+ params[0] + " :You're not channel operator\r\n");
 		return ;
 	}
+
 	bool adding = true;
 	std::size_t argument = 2;
 	std::string modeChanges;
 	std::string modeArguments;
 	char lastSign = '\0';
+
 	for (std::size_t i = 0; i < params[1].size(); ++i)
 	{
-		if (params[1][i] == '+')
+		char mode = params[1][i];
+
+		if (mode == '+')
 		{
 			adding = true;
-			continue ;
+			continue;
 		}
-		if (params[1][i] == '-')
+		if (mode == '-')
 		{
 			adding = false;
-			continue ;
+			continue;
+		}
+
+		if (mode != 'i' && mode != 't' && mode != 'k'
+			&& mode != 'l' && mode != 'o')
+		{
+			server.queueMessage(fd, ":ircserv 472 " + nick + " "
+				+ std::string(1, mode) + " :is unknown mode char to me\r\n");
+			continue;
 		}
 
 		bool changed = false;
 		std::string modeArgument;
-		char mode = params[1][i];
+
 		if (mode == 'i')
 		{
 			if (channel->isInviteOnly() != adding)
@@ -498,15 +656,21 @@ void CommandHandler::handleMode(Server& server, int fd, const std::vector<std::s
 			if (adding)
 			{
 				if (argument >= params.size())
-					continue ;
+				{
+					server.queueMessage(fd, ":ircserv 461 " + nick
+						+ " MODE :Not enough parameters\r\n");
+					continue;
+				}
+
 				modeArgument = params[argument++];
+
 				if (channel->getKey() != modeArgument)
 				{
 					channel->setKey(modeArgument);
 					changed = true;
 				}
 			}
-			else if (!adding && !channel->getKey().empty())
+			else if (!channel->getKey().empty())
 			{
 				channel->removeKey();
 				changed = true;
@@ -517,14 +681,22 @@ void CommandHandler::handleMode(Server& server, int fd, const std::vector<std::s
 			if (adding)
 			{
 				if (argument >= params.size())
-					continue ;
+				{
+					server.queueMessage(fd, ":ircserv 461 " + nick
+						+ " MODE :Not enough parameters\r\n");
+					continue;
+				}
+
 				modeArgument = params[argument++];
-				char *end = NULL;
+
+				char* end = NULL;
 				errno = 0;
 				long limit = std::strtol(modeArgument.c_str(), &end, 10);
+
 				if (modeArgument.empty() || *end != '\0' || errno == ERANGE
-					|| limit < 1 || limit > 2147483647L)
-					continue ;
+						|| limit < 1 || limit > 2147483647L)
+					continue;
+
 				if (channel->getUserLimit() != static_cast<int>(limit))
 				{
 					channel->setUserLimit(static_cast<int>(limit));
@@ -540,52 +712,70 @@ void CommandHandler::handleMode(Server& server, int fd, const std::vector<std::s
 		else if (mode == 'o')
 		{
 			if (argument >= params.size())
-				continue ;
+			{
+				server.queueMessage(fd, ":ircserv 461 " + nick
+					+ " MODE :Not enough parameters\r\n");
+				continue;
+			}
+
 			modeArgument = params[argument++];
+
 			int targetFd = -1;
+
 			for (std::map<int, Client>::iterator it = server.clients.begin();
-				it != server.clients.end(); ++it)
+					it != server.clients.end(); ++it)
 			{
 				if (equalsIgnoreCase(it->second.getNickname(), modeArgument))
 				{
 					targetFd = it->first;
-					break ;
+					break;
 				}
 			}
+
 			if (targetFd == -1)
 			{
-				server.queueMessage(fd, ":ircserv 401 " + modeArgument
-					+ " :No such nick\r\n");
-				continue ;
+				server.queueMessage(fd, ":ircserv 401 " + nick
+					+ " " + modeArgument + " :No such nick\r\n");
+				continue;
 			}
+
 			if (!channel->hasMember(targetFd))
 			{
-				server.queueMessage(fd, ":ircserv 441 " + modeArgument + " "
-					+ params[0] + " :They aren't on that channel\r\n");
-				continue ;
+				server.queueMessage(fd, ":ircserv 441 " + nick
+					+ " " + modeArgument + " " + params[0]
+					+ " :They aren't on that channel\r\n");
+				continue;
 			}
+
 			if (channel->isOperator(targetFd) == adding)
-				continue ;
+				continue;
+
 			if (adding)
 				channel->addOperator(targetFd);
 			else
 				channel->removeOperator(targetFd);
+
 			changed = true;
 		}
 
 		if (changed)
 		{
 			char sign = adding ? '+' : '-';
+
 			if (lastSign != sign)
 			{
 				modeChanges += sign;
 				lastSign = sign;
 			}
+
 			modeChanges += mode;
-			if ((mode == 'k' && adding) || mode == 'l' || mode == 'o')
+
+			if ((mode == 'k' && adding) || (mode == 'l' && adding)
+				|| mode == 'o')
 			{
 				if (!modeArguments.empty())
 					modeArguments += " ";
+
 				modeArguments += modeArgument;
 			}
 		}
@@ -593,37 +783,112 @@ void CommandHandler::handleMode(Server& server, int fd, const std::vector<std::s
 
 	if (!modeChanges.empty())
 	{
-		std::string message = ":" + actor->second.getNickname() + "!"
-			+ actor->second.getUsername() + "@localhost MODE " + params[0]
-			+ " " + modeChanges;
+		std::string message = ":" + nick + "!" + actor->second.getUsername()
+			+ "@localhost MODE " + params[0] + " " + modeChanges;
+
 		if (!modeArguments.empty())
 			message += " " + modeArguments;
+
 		message += "\r\n";
+
 		server.sendToChannel(*channel, -1, message);
 	}
 }
 
-void CommandHandler::handlePart(Server& server, int fd, const std::vector<std::string>& params)
+
+
+void CommandHandler::handlePart(Server& server, int fd,
+	const std::vector<std::string>& params)
 {
-	if (params.empty())
+	std::map<int, Client>::iterator actor = server.clients.find(fd);
+	if (actor == server.clients.end())
 		return ;
+
+	const std::string nick = actor->second.getNickname();
+
+	if (params.empty())
+	{
+		server.queueMessage(fd, ":ircserv 461 " + nick
+			+ " PART :Not enough parameters\r\n");
+		return ;
+	}
 
 	Channel* channel;
-	if (!server.getChannel(params[0], channel) || !channel->hasMember(fd))
+	if (!server.getChannel(params[0], channel))
+	{
+		server.queueMessage(fd, ":ircserv 403 " + nick + " "
+			+ params[0] + " :No such channel\r\n");
 		return ;
+	}
 
-	std::map<int, Client>::iterator it = server.clients.find(fd);
-	std::string message = ":" + it->second.getNickname() + "!" + it->second.getUsername()
-		+ "@localhost PART " + params[0] + "\r\n";
+	if (!channel->hasMember(fd))
+	{
+		server.queueMessage(fd, ":ircserv 442 " + nick + " "
+			+ params[0] + " :You're not on that channel\r\n");
+		return ;
+	}
+
+	std::string message = ":" + nick + "!"
+		+ actor->second.getUsername() + "@localhost PART " + params[0];
+
+	if (params.size() > 1)
+		message += " :" + params[1];
+
+	message += "\r\n";
+
 	server.sendToChannel(*channel, -1, message);
+
 	channel->removeMember(fd);
+
 	if (channel->getMembers().empty())
 		server.channels.erase(params[0]);
 }
 
 
-void CommandHandler::handleQuit(Server& server, int fd, const std::vector<std::string>& params)
+
+
+void CommandHandler::handleQuit(Server& server, int fd,
+	const std::vector<std::string>& params)
 {
-	(void)params;
+	std::map<int, Client>::iterator actor = server.clients.find(fd);
+	if (actor == server.clients.end())
+		return;
+
+	std::string message = ":" + actor->second.getNickname()
+		+ "!" + actor->second.getUsername()
+		+ "@localhost QUIT";
+
+	if (!params.empty())
+		message += " :" + params[0];
+	else
+		message += " :Client Quit";
+
+	message += "\r\n";
+
+	std::set<int> recipients;
+
+	for (std::map<std::string, Channel>::iterator it =
+			server.channels.begin(); it != server.channels.end(); ++it)
+	{
+		if (it->second.hasMember(fd))
+		{
+			const std::set<int>& members = it->second.getMembers();
+
+			for (std::set<int>::const_iterator member = members.begin();
+					member != members.end(); ++member)
+			{
+				if (*member != fd)
+					recipients.insert(*member);
+			}
+		}
+	}
+
+	for (std::set<int>::const_iterator it = recipients.begin();
+			it != recipients.end(); ++it)
+	{
+		server.queueMessage(*it, message);
+	}
+
 	server.disconnectClient(fd);
 }
+
