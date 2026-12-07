@@ -9,7 +9,6 @@ int	main(int argc, char **argv)
 		return 1;
 	}
 
-
 	char *end;
 	errno = 0;
 	long port = std::strtol(argv[1], &end, 10);

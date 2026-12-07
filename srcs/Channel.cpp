@@ -8,6 +8,7 @@ Channel::Channel(const std::string& name) : name(name), inviteOnly(false),
 {}
 
 
+
 const std::string& Channel::getName() const
 {
 	return name;
@@ -43,6 +44,8 @@ bool Channel::isTopicOperatorsOnly() const
 	return topicOperatorsOnly;
 }
 
+
+
 int Channel::getUserLimit() const
 {
 	return userLimit;
@@ -71,6 +74,9 @@ bool Channel::hasMemeber(int fd) const
 	return hasMember(fd);
 }
 
+
+
+
 void Channel::addOperator(int fd)
 {
 	operators.insert(fd);
@@ -85,6 +91,9 @@ bool Channel::isOperator(int fd) const
 {
 	return operators.find(fd) != operators.end();
 }
+
+
+
 
 void Channel::addInvite(int fd)
 {
@@ -101,6 +110,8 @@ void Channel::removeInvite(int fd)
 	invited.erase(fd);
 }
 
+
+
 void Channel::setTopic(const std::string& value)
 {
 	topic = value;
@@ -115,6 +126,8 @@ void Channel::removeKey()
 {
 	key.clear();
 }
+
+
 
 void Channel::setInviteOnly(bool value)
 {

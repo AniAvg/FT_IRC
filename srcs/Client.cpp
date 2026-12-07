@@ -1,7 +1,5 @@
 #include "Client.hpp"
 
-// Client::Client(int fd) : fd(fd), passwordAuthenticated(false), connected(true)
-
 Client::Client() : passwordAuthenticated(false), registrationCompleted(false)
 {}
 
@@ -22,13 +20,14 @@ bool Client::extractMessage(std::string &message)
 
 	message = inputBuffer.substr(0, end);
 	inputBuffer.erase(0, end + 2);
+
 	return true;
 }
 
+
 bool Client::isRegistered() const
 {
-	return (passwordAuthenticated && !nickname.empty()
-			&& !username.empty());
+	return (passwordAuthenticated && !nickname.empty() && !username.empty());
 }
 
 
@@ -92,9 +91,11 @@ const std::string& Client::getOutputBuffer() const
 }
 
 
-
 void Client::removeFromOutputBuffer(std::size_t length)
 {
+	if (length > outputBuffer.size())
+		length = outputBuffer.size();
+
 	outputBuffer.erase(0, length);
 }
 
