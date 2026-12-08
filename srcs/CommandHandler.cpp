@@ -73,10 +73,17 @@ void CommandHandler::handleMessage(Server& server, int fd, const std::string& me
 	else if (command == "QUIT")
 		CommandHandler::handleQuit(server, fd, params);
 	else
-		std::cout << "Unknown or not implemented command: " << command << std::endl;
+	{
+		std::map<int, Client>::iterator it = server.clients.find(fd);
 
-	for (std::size_t i = 0; i < params.size(); ++i)
-		std::cout << "Parameter " << i + 1 << ": " << params[i] << std::endl;
+		if (it != server.clients.end())
+		{
+			std::string nick = it->second.getNickname();
+
+			server.queueMessage(fd, ":ircserv 421 " + nick + " " + command
+				+ " :Unknown command\r\n");
+		}
+	}
 }
 
 void CommandHandler::handlePass(Server& server, int fd, const std::vector<std::string>& params)
@@ -88,7 +95,6 @@ void CommandHandler::handlePass(Server& server, int fd, const std::vector<std::s
 	if (params.size() != 1)
 	{
 		server.queueMessage(fd, ":ircserv 461 * PASS :Not enough parameters\r\n");
-		std::cout << "PASS: missing or invalid parameter count" << std::endl;
 		return ;
 	}
 
@@ -96,21 +102,13 @@ void CommandHandler::handlePass(Server& server, int fd, const std::vector<std::s
 	{
 		server.queueMessage(fd, ":ircserv 462 " + it->second.getNickname()
 			+ " :You may not reregister\r\n");
-		std::cout << "PASS: client is already authenticated" << std::endl;
 		return ;
 	}
 
 	if (params[0] == server.password)
-	{
 		it->second.setPasswordAuthenticated(true);
-		std::cout << "FD " << fd << " authenticated successfully" << std::endl;
-	}
 	else
-	{
 		server.queueMessage(fd, ":ircserv 464 * :Password incorrect\r\n");
-
-		std::cout << "FD " << fd << " provided an incorrect server.password" << std::endl;
-	}
 }
 
 
@@ -144,7 +142,6 @@ void CommandHandler::handleNick(Server& server, int fd, const std::vector<std::s
 	if (params.size() != 1 || params[0].empty())
 	{
 		server.queueMessage(fd, ":ircserv 431 * :No nickname given\r\n");
-		std::cout << "NICK: missing or invalid parameter" << std::endl;
 		return ;
 	}
 
@@ -152,7 +149,6 @@ void CommandHandler::handleNick(Server& server, int fd, const std::vector<std::s
 	if (nickname.size() > 9 || !std::isalpha(static_cast<unsigned char>(nickname[0])))
 	{
 		server.queueMessage(fd, ":ircserv 432 * " + nickname + " :Erroneous nickname\r\n");
-		std::cout << "NICK: invalid nickname" << std::endl;
 		return ;
 	}
 
@@ -163,7 +159,6 @@ void CommandHandler::handleNick(Server& server, int fd, const std::vector<std::s
 		if (!std::isalnum(c) && c != '-' && c != '_')
 		{
 			server.queueMessage(fd, ":ircserv 432 * " + nickname + " :Erroneous nickname\r\n");
-			std::cout << "NICK: invalid nickname" << std::endl;
 			return ;
 		}
 	}
@@ -174,15 +169,12 @@ void CommandHandler::handleNick(Server& server, int fd, const std::vector<std::s
 			&& equalsIgnoreCase(it->second.getNickname(), nickname))
 		{
 			server.queueMessage(fd, ":ircserv 433 * " + nickname + " :Nickname is already in use\r\n");
-			std::cout << "NICK: nickname is already in use" << std::endl;
 			return ;
 		}
 	}
 
 	clientIt->second.setNickname(nickname);
 	server.checkRegistration(fd);
-
-	std::cout << "FD " << fd << " changed nickname to " << nickname << std::endl;
 }
 
 void CommandHandler::handleUser(Server& server, int fd, const std::vector<std::string>& params)
@@ -194,35 +186,28 @@ void CommandHandler::handleUser(Server& server, int fd, const std::vector<std::s
 	if (params.size() != 4)
 	{
 		server.queueMessage(fd, ":ircserv 461 * USER :Not enough parameters\r\n");
-		std::cout << "USER: invalid parameter count" << std::endl;
 		return ;
 	}
 	if (it->second.isRegistered())
 	{
-		std::cout << "USER: client is already registered" << std::endl;
+		server.queueMessage(fd, ":ircserv 462 " + it->second.getNickname()
+			+ " :You may not reregister\r\n");
 		return ;
 	}
 	if (params[0].empty())
 	{
 		server.queueMessage(fd, ":ircserv 461 * USER :Not enough parameters\r\n");
-		std::cout << "USER: username cannot be empty" << std::endl;
 		return ;
 	}
 
 	it->second.setUsername(params[0]);
 	server.checkRegistration(fd);
-
-	std::cout << "FD " << fd << " set username to " << params[0] << std::endl;
-
-	if (it->second.isRegistered())
-		std::cout << "FD " << fd << " is now fully registered!" << std::endl;
 }
 
 
 void CommandHandler::handleJoin(Server& server, int fd, const std::vector<std::string>& params)
 {
 	std::map<int, Client>::iterator clientIt = server.clients.find(fd);
-
 	if (clientIt == server.clients.end())
 		return ;
 
@@ -311,9 +296,6 @@ void CommandHandler::handleJoin(Server& server, int fd, const std::vector<std::s
 	{
 		server.queueMessage(*it, message);
 	}
-
-	std::cout << clientIt->second.getNickname() << " joined "
-		<< channelName << std::endl;
 }
 
 
@@ -349,7 +331,7 @@ void CommandHandler::handlePrivmsg(Server& server, int fd, const std::vector<std
 			return ;
 		}
 	}
-	server.queueMessage(fd, ":ircserv 401 " + params[0] + " :No such nick\r\n");
+	server.queueMessage(fd, ":ircserv 401 " + params[0] + " :No such nick/channel\r\n");
 }
 
 void CommandHandler::handleKick(Server& server, int fd, const std::vector<std::string>& params)
@@ -399,7 +381,7 @@ void CommandHandler::handleKick(Server& server, int fd, const std::vector<std::s
 	if (targetFd == -1)
 	{
 		server.queueMessage(fd, ":ircserv 401 " + nick + " "
-			+ params[1] + " :No such nick\r\n");
+			+ params[1] + " :No such nick/channel\r\n");
 		return ;
 	}
 
@@ -446,7 +428,7 @@ void CommandHandler::handleInvite(Server& server, int fd, const std::vector<std:
 
 	if (targetFd == -1)
 	{
-		server.queueMessage(fd, ":ircserv 401 " + nick + " " + params[0] + " :No such nick\r\n");
+		server.queueMessage(fd, ":ircserv 401 " + nick + " " + params[0] + " :No such nick/channel\r\n");
 		return ;
 	}
 
@@ -728,15 +710,15 @@ void CommandHandler::handleMode(Server& server, int fd,
 				if (equalsIgnoreCase(it->second.getNickname(), modeArgument))
 				{
 					targetFd = it->first;
-					break;
+					break ;
 				}
 			}
 
 			if (targetFd == -1)
 			{
 				server.queueMessage(fd, ":ircserv 401 " + nick
-					+ " " + modeArgument + " :No such nick\r\n");
-				continue;
+					+ " " + modeArgument + " :No such nick/channel\r\n");
+				continue ;
 			}
 
 			if (!channel->hasMember(targetFd))
@@ -744,11 +726,11 @@ void CommandHandler::handleMode(Server& server, int fd,
 				server.queueMessage(fd, ":ircserv 441 " + nick
 					+ " " + modeArgument + " " + params[0]
 					+ " :They aren't on that channel\r\n");
-				continue;
+				continue ;
 			}
 
 			if (channel->isOperator(targetFd) == adding)
-				continue;
+				continue ;
 
 			if (adding)
 				channel->addOperator(targetFd);
