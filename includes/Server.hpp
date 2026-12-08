@@ -31,6 +31,7 @@ private:
 	std::map<int, Client> clients;
 	std::map<std::string, Channel> channels;
 	std::vector<struct pollfd> pollFds;
+	void cleanup();
 
 public:
 	Server(int port, const std::string &password);

@@ -1,12 +1,19 @@
 #include "Server.hpp"
 
+static volatile sig_atomic_t shutdownRequested = 0;
+
+static void handleShutdownSignal(int signalNumber)
+{
+	(void)signalNumber;
+	shutdownRequested = 1;
+}
+
 Server::Server(int port, const std::string& password) : listeningFd(-1), port(port), password(password)
 {}
 
 Server::~Server()
 {
-	if (listeningFd != -1)
-		close(listeningFd);
+	cleanup();
 }
 
 
@@ -19,6 +26,15 @@ void Server::init()
 
 	if (signal(SIGPIPE, SIG_IGN) == SIG_ERR)
 		throw std::runtime_error("Signal: failed to ignore SIGPIPE");
+
+	struct sigaction shutdownAction;
+	std::memset(&shutdownAction, 0, sizeof(shutdownAction));
+	shutdownAction.sa_handler = handleShutdownSignal;
+	sigemptyset(&shutdownAction.sa_mask);
+	shutdownRequested = 0;
+	if (sigaction(SIGINT, &shutdownAction, NULL) == -1
+		|| sigaction(SIGTERM, &shutdownAction, NULL) == -1)
+		throw std::runtime_error(std::string("sigaction: ") + std::strerror(errno));
 
 	// configure socket
 	int yes = 1;
@@ -111,17 +127,24 @@ void Server::run()
 		pollFds.push_back(serverPoll);
 	}
 
-	while (true)
+	while (!shutdownRequested)
 	{
 		int result = poll(&pollFds[0], pollFds.size(), -1);
 
 		if (result == -1)
 		{
 			if (errno == EINTR)
+			{
+				if (shutdownRequested)
+					break ;
 				continue ;
+			}
 
 			throw std::runtime_error(std::string("poll: ") + std::strerror(errno));
 		}
+
+		if (shutdownRequested)
+			break ;
 
 		for (std::size_t i = pollFds.size(); i > 0; --i)
 		{
@@ -152,6 +175,22 @@ void Server::run()
 				disconnectClient(fd);
 		}
 	}
+	cleanup();
+}
+
+void Server::cleanup()
+{
+	if (listeningFd != -1)
+	{
+		close(listeningFd);
+		listeningFd = -1;
+	}
+
+	while (!clients.empty())
+		disconnectClient(clients.begin()->first);
+
+	channels.clear();
+	pollFds.clear();
 }
 
 
