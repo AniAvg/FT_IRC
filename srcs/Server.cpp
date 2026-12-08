@@ -202,8 +202,6 @@ void Server::checkRegistration(int fd)
 		queueMessage(fd, ":ircserv 001 " + nickname + " :Welcome to the IRC server\r\n");
 
 		it->second.setRegistrationCompleted(true);
-
-		std::cout << "FD " << fd << " is now fully registered!" << std::endl;
 	}
 }
 
@@ -365,7 +363,6 @@ void Server::sendMessage(int fd)
 			}
 		}
 	}
-
 }
 
 
