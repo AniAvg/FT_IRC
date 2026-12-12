@@ -250,7 +250,6 @@ void Server::handleClient(int fd)
 {
 	char buffer[512];
 
-	// read the bytes currently available from this clinent
 	ssize_t bytesReceived = recv(fd, buffer, sizeof(buffer), 0);
 
 	if (bytesReceived > 0)
@@ -260,8 +259,6 @@ void Server::handleClient(int fd)
 			return ;
 
 		it->second.appendToInputBuffer(std::string(buffer, static_cast<std::size_t>(bytesReceived)));
-
-		// std::string& input= const_cast<std::string &>(it->second.getInputBuffer());
 
 		std::string message;
 		while (it->second.extractMessage(message))
@@ -277,7 +274,14 @@ void Server::handleClient(int fd)
 	}
 	else
 	{
-		std::cerr << "recv failed on FD " << fd << std::endl;
+		if (errno == EAGAIN || errno == EWOULDBLOCK)
+			return ;
+
+		if (errno == EINTR)
+			return ;
+
+		std::cerr << "recv failed on FD " << fd << ": " << strerror(errno) << std::endl;
+		disconnectClient(fd);
 	}
 }
 
